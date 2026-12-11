@@ -15,6 +15,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Product } from "@/context/BillingContext";
+import { matchesFuzzySubsequence, normalizeSearchText } from "@/lib/utils";
 
 interface ProductSelectorProps {
   products: Product[];
@@ -44,9 +45,9 @@ export function ProductSelector({
   }, [searchOnly, open]);
 
   if (searchOnly) {
-    const trimmed = query.trim().toLowerCase();
+    const trimmed = normalizeSearchText(query);
     const matches = trimmed
-      ? products.filter((p) => p.name.toLowerCase().includes(trimmed))
+      ? products.filter((p) => matchesFuzzySubsequence(p.name, trimmed))
       : [];
 
     if (!open) {
@@ -166,7 +167,11 @@ export function ProductSelector({
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-[300px] p-0">
-        <Command>
+        <Command
+          filter={(value, search) => {
+            return matchesFuzzySubsequence(value, search) ? 1 : 0;
+          }}
+        >
           <CommandInput placeholder="Search product..." />
           <CommandList>
             <CommandEmpty>No product found.</CommandEmpty>

@@ -8,6 +8,7 @@ import { CartDrawer } from "@/components/CartDrawer";
 import { BackButton } from "@/components/BackButton";
 import { SelectedProductCard } from "@/components/SelectedProductCard";
 import { toast } from "sonner";
+import { matchesFuzzySubsequence } from "@/lib/utils";
 
 const TakingOrder = () => {
   const navigate = useNavigate();
@@ -36,9 +37,7 @@ const TakingOrder = () => {
   const categories = [...new Set(products.map((p) => p.category))];
 
   const filteredProducts = products.filter((product) => {
-    const cleaned = searchTerm.trim().replace(/\s+/g, " ").toLowerCase();
-    const target = product.name.trim().toLowerCase();
-    const matchesSearch = target.includes(cleaned);
+    const matchesSearch = matchesFuzzySubsequence(product.name, searchTerm);
 
     let matchesCategory = true;
     if (selectedCategory === "Selected") {
@@ -162,7 +161,11 @@ const TakingOrder = () => {
             type="text"
             placeholder="Search products..."
             value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
+            onFocus={() => setSelectedCategory(null)}
+            onChange={(e) => {
+              if (selectedCategory !== null) setSelectedCategory(null);
+              setSearchTerm(e.target.value);
+            }}
             className="w-full pl-9 pr-10 py-2.5 rounded-lg bg-secondary/50 border border-input/50 focus:border-primary focus:ring-2 focus:ring-primary/20 outline-none transition-all text-sm"
           />
           {searchTerm && (
@@ -181,6 +184,17 @@ const TakingOrder = () => {
         {/* Categories */}
         <div className="flex gap-2 overflow-x-auto -mx-4 px-4 [&::-webkit-scrollbar]:hidden">
           <button
+            type="button"
+            onClick={() => setSelectedCategory(null)}
+            className={`px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors border ${selectedCategory === null
+              ? "bg-primary text-primary-foreground border-primary"
+              : "bg-background text-secondary-foreground border-border hover:bg-secondary/50"
+              }`}
+          >
+            All
+          </button>
+          <button
+            type="button"
             onClick={() => setSelectedCategory(selectedCategory === "Selected" ? null : "Selected")}
             className={`px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors border ${selectedCategory === "Selected"
               ? "bg-primary text-primary-foreground border-primary"
@@ -191,6 +205,7 @@ const TakingOrder = () => {
           </button>
           {categories.map((category) => (
             <button
+              type="button"
               key={category}
               onClick={() => setSelectedCategory(selectedCategory === category ? null : category)}
               className={`px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors border ${selectedCategory === category

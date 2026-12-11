@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { CartItem as CartItemType } from "@/context/BillingContext";
 import { Minus, Plus, Trash2, Edit2, Check, X } from "lucide-react";
 
@@ -28,6 +28,14 @@ export function CartItemComponent({
   isPriceEditMode = false,
 }: CartItemProps) {
   const displayPrice = item.overriddenPrice ?? item.product.price;
+  const [priceInput, setPriceInput] = useState<string>(String(displayPrice));
+  const isPriceFocusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!isPriceFocusedRef.current) {
+      setPriceInput(String(displayPrice));
+    }
+  }, [displayPrice, isPriceEditMode]);
 
   const isResponsive = variant === "responsive";
 
@@ -102,14 +110,42 @@ export function CartItemComponent({
                 <span className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground text-sm flex items-center justify-center">₹</span>
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="0"
-                  value={item.overriddenPrice ?? item.product.price}
-                  onChange={(e) => {
-                    const price = parseFloat(e.target.value);
-                    if (!isNaN(price) && price >= 0 && onUpdatePrice) {
-                      onUpdatePrice(item.product.id, price);
+                  step="0.01"
+                  value={priceInput}
+                  onFocus={() => {
+                    isPriceFocusedRef.current = true;
+                  }}
+                  onBlur={() => {
+                    isPriceFocusedRef.current = false;
+                    const trimmed = priceInput.trim();
+                    if (trimmed === "") {
+                      setPriceInput("0");
+                      onUpdatePrice?.(item.product.id, 0);
+                      return;
+                    }
+                    const parsed = parseFloat(trimmed);
+                    if (!isNaN(parsed) && parsed >= 0) {
+                      setPriceInput(String(parsed));
+                    } else {
+                      setPriceInput(String(displayPrice));
                     }
                   }}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (raw === "") {
+                      setPriceInput("");
+                      onUpdatePrice?.(item.product.id, 0);
+                      return;
+                    }
+                    const price = parseFloat(raw);
+                    if (!isNaN(price) && price >= 0) {
+                      setPriceInput(raw);
+                      onUpdatePrice?.(item.product.id, price);
+                    }
+                  }}
+                  aria-label={`Price for ${item.product.name}`}
                   className="w-24 pl-6 pr-2 py-1.5 text-sm font-medium border rounded bg-background focus:ring-2 focus:ring-primary/20 outline-none text-right"
                   onClick={(e) => e.stopPropagation()}
                 />

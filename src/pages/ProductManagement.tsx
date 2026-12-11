@@ -3,6 +3,7 @@ import { Plus, Pencil, Trash2, Search, X, Check, Loader2 } from "lucide-react";
 import { useBilling, Product } from "@/context/BillingContext";
 import { BackButton } from "@/components/BackButton";
 import { toast } from "sonner";
+import { matchesFuzzySubsequence } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -29,9 +30,7 @@ const ProductManagement = () => {
   const categories = [...new Set(products.map((p) => p.category))];
 
   const filteredProducts = products.filter((product) => {
-    const cleaned = searchTerm.trim().replace(/\s+/g, " ").toLowerCase();
-    const target = product.name.trim().toLowerCase();
-    const matchesSearch = target.includes(cleaned);
+    const matchesSearch = matchesFuzzySubsequence(product.name, searchTerm);
     const matchesCategory =
       !selectedCategory || product.category === selectedCategory;
     return matchesSearch && matchesCategory;
@@ -57,13 +56,13 @@ const ProductManagement = () => {
     e.preventDefault();
     if (submittingRef.current) return;
 
-    if (!formData.name.trim() || !formData.price || !formData.category.trim()) {
+    if (!formData.name.trim() || formData.price.trim() === "" || !formData.category.trim()) {
       toast.error("Please fill all fields");
       return;
     }
 
     const price = parseFloat(formData.price);
-    if (isNaN(price) || price <= 0) {
+    if (isNaN(price) || price < 0) {
       toast.error("Please enter a valid price");
       return;
     }

@@ -4,6 +4,7 @@ import { PinDialog } from "@/components/PinDialog";
 import { useAuth } from "@/hooks/useAuth";
 import { useBilling, Order, CartItem, Product } from "@/context/BillingContext";
 import { toast } from "sonner";
+import { matchesFuzzySubsequence } from "@/lib/utils";
 import {
   Settings,
   ChevronLeft,
@@ -300,7 +301,7 @@ export default function Analytics({ initialMode }: AnalyticsProps) {
       const nameTarget = (order.customerName || "").trim().toLowerCase();
       const numTarget = (order.orderNumber || "").trim().toLowerCase();
       const productTarget = order.items.some((item) =>
-        item.product.name.toLowerCase().includes(cleanedSearch),
+        matchesFuzzySubsequence(item.product.name, searchTerm),
       );
       return (
         nameTarget.includes(cleanedSearch) ||
@@ -503,8 +504,9 @@ export default function Analytics({ initialMode }: AnalyticsProps) {
     let failed = 0;
     try {
       for (const product of products) {
-        const newVal = parseFloat(costPriceEdits[product.id] || "0");
-        if (!isNaN(newVal) && newVal !== product.costPrice) {
+        const raw = (costPriceEdits[product.id] ?? "").trim();
+        const newVal = raw === "" ? 0 : parseFloat(raw);
+        if (!isNaN(newVal) && newVal >= 0 && newVal !== product.costPrice) {
           const ok = await updateProduct(product.id, {
             name: product.name,
             price: product.price,

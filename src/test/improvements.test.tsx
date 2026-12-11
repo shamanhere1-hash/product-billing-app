@@ -3,19 +3,52 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { ProductCard } from "@/components/ProductCard";
 import Billing from "@/pages/Billing";
+import TakingOrder from "@/pages/TakingOrder";
 import { generateBillPdf } from "@/lib/billPdf";
 import { format } from "date-fns";
 
 const mockUpdateOrderStatus = vi.fn().mockResolvedValue(undefined);
 const mockUpdateOrder = vi.fn().mockResolvedValue(true);
 
-const mockProduct = {
-  id: "p1",
-  name: "Brass Valve",
-  price: 120,
-  costPrice: 80,
-  category: "Plumbing",
-};
+const mockProducts = [
+  {
+    id: "p1",
+    name: "Brass Valve",
+    price: 120,
+    costPrice: 80,
+    category: "Plumbing",
+  },
+  {
+    id: "p2",
+    name: "Green Guard",
+    price: 90,
+    costPrice: 60,
+    category: "Drinks",
+  },
+  {
+    id: "p3",
+    name: "Pomegranate",
+    price: 45,
+    costPrice: 35,
+    category: "Grocery",
+  },
+  {
+    id: "p4",
+    name: "Grocery Item",
+    price: 60,
+    costPrice: 40,
+    category: "Grocery",
+  },
+  {
+    id: "p5",
+    name: "Guard",
+    price: 110,
+    costPrice: 75,
+    category: "Hardware",
+  },
+];
+
+const mockProduct = mockProducts[0];
 
 const today = new Date();
 const expectedOrderNumber = `PH-${format(today, "yyMMdd")}001`;
@@ -33,7 +66,7 @@ const mockPackedOrder = {
 vi.mock("@/context/BillingContext", () => ({
   BillingProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   useBilling: () => ({
-    products: [mockProduct],
+    products: mockProducts,
     orders: [mockPackedOrder],
     cart: [],
     loading: false,
@@ -215,5 +248,42 @@ describe("Three Targeted Improvements", () => {
     openSpy.mockRestore();
     URL.createObjectURL = origCreateObjectUrl;
     URL.revokeObjectURL = origRevokeObjectUrl;
+  });
+
+  it("switches to All category when search bar is focused and matches substring anywhere in product names", () => {
+    render(
+      <MemoryRouter>
+        <TakingOrder />
+      </MemoryRouter>,
+    );
+
+    const allButton = screen.getByRole("button", { name: "All" });
+    const drinksButton = screen.getByRole("button", { name: "Drinks" });
+
+    // Select Drinks category -> only Green Guard is shown
+    fireEvent.click(drinksButton);
+    expect(screen.getByText("Green Guard")).toBeInTheDocument();
+    expect(screen.queryByText("Pomegranate")).not.toBeInTheDocument();
+    expect(drinksButton.className).toContain("bg-primary");
+
+    // Focus search bar -> automatically switches back to All
+    const searchInput = screen.getByPlaceholderText("Search products...");
+    fireEvent.focus(searchInput);
+    expect(allButton.className).toContain("bg-primary");
+    expect(screen.getByText("Pomegranate")).toBeInTheDocument();
+
+    // Search "GR" (case-insensitive) -> matches subsequence in order across all categories
+    fireEvent.change(searchInput, { target: { value: "GR" } });
+    expect(screen.getByText("Green Guard")).toBeInTheDocument();
+    expect(screen.getByText("Pomegranate")).toBeInTheDocument();
+    expect(screen.getByText("Grocery Item")).toBeInTheDocument();
+    expect(screen.getByText("Guard")).toBeInTheDocument();
+    expect(screen.queryByText("Brass Valve")).not.toBeInTheDocument();
+
+    // Clearing search keeps All selected and displays all products
+    fireEvent.change(searchInput, { target: { value: "" } });
+    expect(allButton.className).toContain("bg-primary");
+    expect(screen.getByText("Brass Valve")).toBeInTheDocument();
+    expect(screen.getByText("Guard")).toBeInTheDocument();
   });
 });
