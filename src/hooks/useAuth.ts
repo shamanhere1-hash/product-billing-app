@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 
-type SessionType = "main_app" | "history_summary" | "owner" | "admin" | "cost_settings_pin";
+type SessionType = "owner" | "admin" | "cost_settings_pin";
 
 interface Session {
   token: string;
@@ -9,7 +9,6 @@ interface Session {
   expiresAt: string;
 }
 
-const STORAGE_KEY = "ph_supplies_session";
 const OWNER_STORAGE_KEY = "ph_supplies_owner_session";
 const ADMIN_STORAGE_KEY = "ph_supplies_admin_session";
 
@@ -24,10 +23,6 @@ const getStoredSession = (key: string): Session | null => {
 };
 
 export function useAuth() {
-  const [isAuthenticated, setIsAuthenticated] = useState(() => {
-    const session = getStoredSession(STORAGE_KEY);
-    return !!session && new Date(session.expiresAt) > new Date();
-  });
   const [isOwnerAuthenticated, setIsOwnerAuthenticated] = useState(() => {
     const session = getStoredSession(OWNER_STORAGE_KEY);
     return !!session && new Date(session.expiresAt) > new Date();
@@ -83,18 +78,6 @@ export function useAuth() {
 
   const checkAuth = useCallback(async (isBackground = false) => {
     if (!isBackground) setLoading(true);
-
-    // Check main app session
-    const mainSession = getStoredSession(STORAGE_KEY);
-    if (mainSession) {
-      const isValid = await validateSession(mainSession);
-      setIsAuthenticated(isValid);
-      if (!isValid) {
-        localStorage.removeItem(STORAGE_KEY);
-      }
-    } else {
-      setIsAuthenticated(false);
-    }
 
     // Check owner session
     const ownerSession = getStoredSession(OWNER_STORAGE_KEY);
@@ -154,10 +137,7 @@ export function useAuth() {
         expiresAt: data.expiresAt,
       };
 
-      if (pinType === "main_app") {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
-        setIsAuthenticated(true);
-      } else if (pinType === "owner") {
+      if (pinType === "owner") {
         localStorage.setItem(OWNER_STORAGE_KEY, JSON.stringify(session));
         setIsOwnerAuthenticated(true);
       } else if (pinType === "admin") {
@@ -166,29 +146,13 @@ export function useAuth() {
       }
 
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error ? error.message : "Authentication failed";
       return {
         success: false,
-        error: error.message || "Authentication failed",
+        error: message,
       };
-    }
-  };
-
-  const verifyHistoryPin = async (
-    pin: string,
-  ): Promise<{ success: boolean; error?: string }> => {
-    try {
-      const { data, error } = await supabase.functions.invoke("verify-pin", {
-        body: { pin, pinType: "history_summary" },
-      });
-
-      if (error) {
-        return { success: false, error: error.message };
-      }
-
-      return { success: data?.success === true, error: data?.error };
-    } catch (error: any) {
-      return { success: false, error: error.message || "Verification failed" };
     }
   };
 
@@ -205,8 +169,10 @@ export function useAuth() {
       }
 
       return { success: data?.success === true, error: data?.error };
-    } catch (error: any) {
-      return { success: false, error: error.message || "Verification failed" };
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error ? error.message : "Verification failed";
+      return { success: false, error: message };
     }
   };
 
@@ -238,14 +204,11 @@ export function useAuth() {
       }
 
       return { success: data?.success === true, error: data?.error };
-    } catch (error: any) {
-      return { success: false, error: error.message || "Failed to change PIN" };
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error ? error.message : "Failed to change PIN";
+      return { success: false, error: message };
     }
-  };
-
-  const logout = () => {
-    localStorage.removeItem(STORAGE_KEY);
-    setIsAuthenticated(false);
   };
 
   const logoutOwner = () => {
@@ -274,8 +237,9 @@ export function useAuth() {
         await supabase.functions.invoke("check-admin-status");
       if (error) return { exists: false, error: error.message };
       return { exists: data.exists === true };
-    } catch (e: any) {
-      return { exists: false, error: e.message };
+    } catch (e: unknown) {
+      const message = e instanceof Error ? e.message : "Unknown error";
+      return { exists: false, error: message };
     }
   };
 
@@ -300,21 +264,19 @@ export function useAuth() {
       setIsAdminAuthenticated(true);
 
       return { success: true };
-    } catch (e: any) {
-      return { success: false, error: e.message };
+    } catch (e: unknown) {
+      const message = e instanceof Error ? e.message : "Unknown error";
+      return { success: false, error: message };
     }
   };
 
   return {
-    isAuthenticated,
     isOwnerAuthenticated,
     isAdminAuthenticated,
     loading,
     verifyPin,
-    verifyHistoryPin,
     verifyCostSettingsPin,
     changePin,
-    logout,
     logoutOwner,
     logoutAdmin,
     getOwnerSessionToken,

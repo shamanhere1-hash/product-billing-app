@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { BackButton } from "@/components/BackButton";
 import { PinDialog } from "@/components/PinDialog";
@@ -7,9 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { Key, Shield, Lock, Eye, EyeOff, Loader2 } from "lucide-react";
+import { Shield, Eye, EyeOff, Loader2 } from "lucide-react";
 
-type PinType = "main_app" | "history_summary" | "owner";
+type PinType = "owner";
 
 export default function OwnerSettings() {
   const navigate = useNavigate();
@@ -58,10 +58,6 @@ export default function OwnerSettings() {
 
   const getPinTypeName = (type: PinType) => {
     switch (type) {
-      case "main_app":
-        return "Main App PIN";
-      case "history_summary":
-        return "History/Summary PIN";
       case "owner":
         return "Owner PIN";
     }
@@ -71,6 +67,12 @@ export default function OwnerSettings() {
     logoutOwner();
     navigate("/");
   };
+
+  useEffect(() => {
+    if (!isOwnerAuthenticated && !showPinDialog) {
+      navigate("/");
+    }
+  }, [isOwnerAuthenticated, showPinDialog, navigate]);
 
   if (!isOwnerAuthenticated && showPinDialog) {
     return (
@@ -86,7 +88,6 @@ export default function OwnerSettings() {
   }
 
   if (!isOwnerAuthenticated) {
-    navigate("/");
     return null;
   }
 
@@ -98,186 +99,6 @@ export default function OwnerSettings() {
       </div>
 
       <div className="max-w-md mx-auto space-y-6">
-        {/* Change Main App PIN */}
-        <div className="bg-card rounded-xl border border-border p-6">
-          <div className="flex items-center gap-3 mb-4">
-            <Key className="w-5 h-5 text-primary" />
-            <h3 className="font-semibold">Main App PIN</h3>
-          </div>
-          <p className="text-sm text-muted-foreground mb-4">
-            This PIN is required to access the app on load.
-          </p>
-
-          {changingPin === "main_app" ? (
-            <div className="space-y-4">
-              <div>
-                <Label>New PIN</Label>
-                <div className="relative">
-                  <Input
-                    type={showNewPin ? "text" : "password"}
-                    inputMode="numeric"
-                    pattern="[0-9]*"
-                    value={newPin}
-                    onChange={(e) =>
-                      setNewPin(e.target.value.replace(/\D/g, "").slice(0, 6))
-                    }
-                    placeholder="Enter new PIN"
-                    className="pr-10"
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="absolute right-1 top-1/2 -translate-y-1/2"
-                    onClick={() => setShowNewPin(!showNewPin)}
-                  >
-                    {showNewPin ? (
-                      <EyeOff className="w-4 h-4" />
-                    ) : (
-                      <Eye className="w-4 h-4" />
-                    )}
-                  </Button>
-                </div>
-              </div>
-              <div>
-                <Label>Confirm PIN</Label>
-                <Input
-                  type={showNewPin ? "text" : "password"}
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  value={confirmPin}
-                  onChange={(e) =>
-                    setConfirmPin(e.target.value.replace(/\D/g, "").slice(0, 6))
-                  }
-                  placeholder="Confirm new PIN"
-                />
-              </div>
-              <div className="flex gap-2">
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setChangingPin(null);
-                    setNewPin("");
-                    setConfirmPin("");
-                  }}
-                  className="flex-1"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  onClick={() => handleChangePin("main_app")}
-                  disabled={loading}
-                  className="flex-1"
-                >
-                  {loading ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    "Save"
-                  )}
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <Button
-              onClick={() => setChangingPin("main_app")}
-              variant="outline"
-              className="w-full"
-            >
-              Change Main App PIN
-            </Button>
-          )}
-        </div>
-
-        {/* Change History/Summary PIN */}
-        <div className="bg-card rounded-xl border border-border p-6">
-          <div className="flex items-center gap-3 mb-4">
-            <Lock className="w-5 h-5 text-accent" />
-            <h3 className="font-semibold">History/Summary PIN</h3>
-          </div>
-          <p className="text-sm text-muted-foreground mb-4">
-            This PIN is required to view History and Summary pages.
-          </p>
-
-          {changingPin === "history_summary" ? (
-            <div className="space-y-4">
-              <div>
-                <Label>New PIN</Label>
-                <div className="relative">
-                  <Input
-                    type={showNewPin ? "text" : "password"}
-                    inputMode="numeric"
-                    pattern="[0-9]*"
-                    value={newPin}
-                    onChange={(e) =>
-                      setNewPin(e.target.value.replace(/\D/g, "").slice(0, 6))
-                    }
-                    placeholder="Enter new PIN"
-                    className="pr-10"
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="absolute right-1 top-1/2 -translate-y-1/2"
-                    onClick={() => setShowNewPin(!showNewPin)}
-                  >
-                    {showNewPin ? (
-                      <EyeOff className="w-4 h-4" />
-                    ) : (
-                      <Eye className="w-4 h-4" />
-                    )}
-                  </Button>
-                </div>
-              </div>
-              <div>
-                <Label>Confirm PIN</Label>
-                <Input
-                  type={showNewPin ? "text" : "password"}
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  value={confirmPin}
-                  onChange={(e) =>
-                    setConfirmPin(e.target.value.replace(/\D/g, "").slice(0, 6))
-                  }
-                  placeholder="Confirm new PIN"
-                />
-              </div>
-              <div className="flex gap-2">
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setChangingPin(null);
-                    setNewPin("");
-                    setConfirmPin("");
-                  }}
-                  className="flex-1"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  onClick={() => handleChangePin("history_summary")}
-                  disabled={loading}
-                  className="flex-1"
-                >
-                  {loading ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    "Save"
-                  )}
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <Button
-              onClick={() => setChangingPin("history_summary")}
-              variant="outline"
-              className="w-full"
-            >
-              Change History/Summary PIN
-            </Button>
-          )}
-        </div>
-
         {/* Change Owner PIN */}
         <div className="bg-card rounded-xl border border-border p-6">
           <div className="flex items-center gap-3 mb-4">

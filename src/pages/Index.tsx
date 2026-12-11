@@ -6,7 +6,6 @@ import {
   Receipt,
   RotateCcw,
   Settings,
-  History,
   BarChart3,
   Shield,
   ShieldAlert,
@@ -18,27 +17,14 @@ import { PinDialog } from "@/components/PinDialog";
 const Index = () => {
   const navigate = useNavigate();
   const { orders, getCartItemCount } = useBilling();
-  const {
-    isOwnerAuthenticated,
-    logout,
-    verifyPin,
-    verifyHistoryPin,
-    checkAdminStatus,
-    setupAdmin,
-  } = useAuth();
+  const { isOwnerAuthenticated, verifyPin } = useAuth();
   const [showAdminLogin, setShowAdminLogin] = useState(false);
-  const [showAdminSetup, setShowAdminSetup] = useState(false);
-  const [showReportsPin, setShowReportsPin] = useState(false);
 
   const pendingOrders = orders.filter((o) => o.status === "pending").length;
   const packedOrders = orders.filter((o) => o.status === "packed").length;
 
   const handleAdminLogin = async (pin: string) => {
     return await verifyPin(pin, "admin");
-  };
-
-  const handleReportsPin = async (pin: string) => {
-    return await verifyHistoryPin(pin);
   };
 
   return (
@@ -120,22 +106,13 @@ const Index = () => {
             )}
           </button>
 
-          {/* History */}
+          {/* Analytics */}
           <button
-            onClick={() => navigate("/history")}
+            onClick={() => navigate("/analytics")}
             className="nav-button nav-button-secondary aspect-square md:aspect-auto md:py-12"
           >
-            <History className="w-10 h-10 md:w-12 md:h-12" />
-            <span className="text-base md:text-xl">History</span>
-          </button>
-
-          {/* Reports */}
-          <button
-            onClick={() => setShowReportsPin(true)}
-            className="nav-button nav-button-accent aspect-square md:aspect-auto md:py-12"
-          >
             <BarChart3 className="w-10 h-10 md:w-12 md:h-12" />
-            <span className="text-base md:text-xl">Reports</span>
+            <span className="text-base md:text-xl">Analytics</span>
           </button>
 
           {/* Reset All Bills */}
@@ -167,12 +144,6 @@ const Index = () => {
             <p className="text-xs text-muted-foreground">Ready</p>
           </div>
         </div>
-        <button
-          onClick={logout}
-          className="mt-4 text-sm text-muted-foreground hover:text-foreground transition-colors"
-        >
-          Lock App
-        </button>
       </footer>
 
       <PinDialog
@@ -184,18 +155,6 @@ const Index = () => {
         onSuccess={() => {
           setShowAdminLogin(false);
           navigate("/admin-dashboard");
-        }}
-      />
-
-      <PinDialog
-        open={showReportsPin}
-        onOpenChange={setShowReportsPin}
-        title="Reports Access"
-        description="Enter PIN to view reports"
-        onSubmit={handleReportsPin}
-        onSuccess={() => {
-          setShowReportsPin(false);
-          navigate("/reports");
         }}
       />
     </div>
