@@ -112,8 +112,9 @@
     @apply border-border;
   }
 
+  html,
   body {
-    @apply bg-background text-foreground font-sans antialiased;
+    @apply bg-background text-foreground font-sans antialiased overflow-x-hidden;
     font-family: "Inter", sans-serif;
   }
 }
@@ -211,7 +212,7 @@
 
 @layer utilities {
   .page-container {
-    @apply min-h-screen bg-background p-4 md:p-6 lg:p-8;
+    @apply min-h-screen bg-background p-4 md:p-6 lg:p-8 max-w-full overflow-x-hidden;
   }
 
   .page-header {

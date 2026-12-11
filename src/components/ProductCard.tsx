@@ -1,34 +1,55 @@
 import { Product } from "@/context/BillingContext";
-import { Plus } from "lucide-react";
+import { Minus, Plus } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
 interface ProductCardProps {
   product: Product;
   onAdd: (product: Product) => void;
+  onDecrease?: (product: Product) => void;
   quantity?: number;
 }
 
-export function ProductCard({ product, onAdd, quantity = 0 }: ProductCardProps) {
+export function ProductCard({
+  product,
+  onAdd,
+  onDecrease,
+  quantity = 0,
+}: ProductCardProps) {
   const [isClicked, setIsClicked] = useState(false);
 
-  const handleClick = () => {
+  const triggerFeedback = (nextQuantity: number) => {
     setIsClicked(true);
-    onAdd(product);
-
-    // Haptic feedback if available (using Vibration API)
     if (navigator.vibrate) {
       navigator.vibrate(10);
     }
-
-    // Reset click state after animation
     setTimeout(() => setIsClicked(false), 300);
 
     toast.success(`${product.name} added`, {
-      description: `Quantity: ${quantity + 1}`,
+      description: `Quantity: ${nextQuantity}`,
       duration: 2000,
       position: "bottom-center",
     });
+  };
+
+  const handleClick = () => {
+    onAdd(product);
+    triggerFeedback(quantity + 1);
+  };
+
+  const handleIncrement = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onAdd(product);
+    triggerFeedback(quantity + 1);
+  };
+
+  const handleDecrement = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (quantity <= 0) return;
+    if (navigator.vibrate) {
+      navigator.vibrate(10);
+    }
+    onDecrease?.(product);
   };
 
   return (
@@ -53,19 +74,39 @@ export function ProductCard({ product, onAdd, quantity = 0 }: ProductCardProps) 
           </h3>
           <p className="text-xs text-muted-foreground">{product.category}</p>
         </div>
-        <div className="flex items-center justify-between mt-3 pt-3 border-t border-border">
+        <div className="flex items-center justify-between gap-2 mt-3 pt-3 border-t border-border">
           <span className="font-bold text-primary text-lg">
             ₹{product.price}
           </span>
-          <button
-            className={`quantity-btn transition-all duration-200 
-              ${quantity > 0
-                ? "bg-[#10b981] text-white opacity-100 rotate-0"
-                : "opacity-0 group-hover:opacity-100 rotate-90"
-              }`}
-          >
-            <Plus className="w-4 h-4" />
-          </button>
+          {quantity > 0 ? (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleDecrement}
+                className="w-9 h-9 rounded-full flex items-center justify-center bg-[#10b981]/15 text-[#10b981] hover:bg-[#10b981] hover:text-white transition-colors duration-150"
+                aria-label={`Decrease ${product.name} quantity`}
+              >
+                <Minus className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleIncrement}
+                className="w-9 h-9 rounded-full flex items-center justify-center bg-[#10b981] text-white hover:opacity-90 transition-colors duration-150"
+                aria-label={`Increase ${product.name} quantity`}
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleIncrement}
+              className="quantity-btn transition-all duration-200 opacity-0 group-hover:opacity-100 rotate-90"
+              aria-label={`Add ${product.name}`}
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
     </div>

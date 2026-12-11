@@ -3,6 +3,8 @@ import React, {
   useContext,
   useState,
   useEffect,
+  useRef,
+  useCallback,
   ReactNode,
 } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -58,9 +60,9 @@ interface BillingContextType {
   resetAllBills: () => Promise<void>;
   getCartTotal: () => number;
   getCartItemCount: () => number;
-  addProduct: (product: Omit<Product, "id">) => Promise<void>;
-  updateProduct: (id: string, product: Omit<Product, "id">) => Promise<void>;
-  deleteProduct: (id: string) => Promise<void>;
+  addProduct: (product: Omit<Product, "id">) => Promise<boolean>;
+  updateProduct: (id: string, product: Omit<Product, "id">) => Promise<boolean>;
+  deleteProduct: (id: string) => Promise<boolean>;
 }
 
 const BillingContext = createContext<BillingContextType | undefined>(undefined);
@@ -73,11 +75,27 @@ export function BillingProvider({ children }: { children: ReactNode }) {
   });
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
+  // Tracks whether the initial cache/DB load has happened so that we don't
+  // overwrite the localStorage cache with an empty array on first render.
+  const ordersHydrated = useRef(false);
+  // Monotonic counters used to drop stale responses when several realtime
+  // events trigger overlapping refetches (prevents older data overwriting newer).
+  const ordersFetchSeq = useRef(0);
+  const productsFetchSeq = useRef(0);
+  // Guards the offline queue processor so the same operation is never sent twice
+  const processingOpRef = useRef<string | null>(null);
 
   // Persist cart to local storage whenever it changes
   useEffect(() => {
     localStorage.setItem("ph_cart", JSON.stringify(cart));
   }, [cart]);
+
+  // Persist orders cache whenever orders change (replaces scattered manual writes
+  // that used stale closure copies of `orders`).
+  useEffect(() => {
+    if (!ordersHydrated.current) return;
+    localStorage.setItem("ph_orders", JSON.stringify(orders));
+  }, [orders]);
 
   const {
     isOnline,
@@ -92,6 +110,9 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       if (!isOnline || pendingOperations.length === 0) return;
 
       const op = pendingOperations[0]; // Process one at a time (FIFO)
+      // Another run is already sending this op – don't send it twice.
+      if (processingOpRef.current === op.id) return;
+      processingOpRef.current = op.id;
       let success = false;
 
       try {
@@ -103,6 +124,8 @@ export function BillingProvider({ children }: { children: ReactNode }) {
             .from("orders")
             .upsert(order);
           if (!orderError) {
+            // Replace items for this order so a retried op can never duplicate them
+            await supabase.from("order_items").delete().eq("order_id", order.id);
             const { error: itemsError } = await supabase
               .from("order_items")
               .insert(items);
@@ -128,6 +151,8 @@ export function BillingProvider({ children }: { children: ReactNode }) {
         }
       } catch (e) {
         console.error("Sync failed for op:", op.id, e);
+      } finally {
+        processingOpRef.current = null;
       }
 
       if (success) {
@@ -141,11 +166,16 @@ export function BillingProvider({ children }: { children: ReactNode }) {
   }, [isOnline, pendingOperations, removePendingOperation]);
 
   // Fetch products from database
-  const fetchProducts = async () => {
+  const fetchProducts = useCallback(async () => {
+    const seq = ++productsFetchSeq.current;
     // 1. Load from cache first
     const cachedProducts = localStorage.getItem("ph_products");
-    if (cachedProducts) {
-      setProducts(JSON.parse(cachedProducts));
+    if (cachedProducts && seq === 1) {
+      try {
+        setProducts(JSON.parse(cachedProducts));
+      } catch {
+        /* ignore corrupt cache */
+      }
     }
 
     const { data, error } = await supabase
@@ -157,46 +187,97 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       console.error("Error fetching products:", error);
       return;
     }
+    if (seq !== productsFetchSeq.current) return; // a newer fetch is in flight
 
-    const mappedProducts = data.map((p: any) => ({
-      id: p.id,
-      name: p.name,
+    const mappedProducts = data.map((p: Record<string, unknown>) => ({
+      id: p.id as string,
+      name: p.name as string,
       price: Number(p.price),
       costPrice: Number(p.cost_price ?? 0),
-      category: p.category,
+      category: p.category as string,
     }));
 
     setProducts(mappedProducts);
     localStorage.setItem("ph_products", JSON.stringify(mappedProducts));
-  };
+  }, []);
 
-  // Fetch orders from database
-  const fetchOrders = async () => {
-    // 1. Load from cache
-    const cachedOrders = localStorage.getItem("ph_orders");
-    if (cachedOrders) {
-      setOrders(JSON.parse(cachedOrders));
+  // Fetch orders from database (paginated so >1000 rows from earlier months never truncate new orders/items)
+  const fetchOrders = useCallback(async () => {
+    const seq = ++ordersFetchSeq.current;
+    // 1. Load from cache (first load only)
+    if (seq === 1) {
+      const cachedOrders = localStorage.getItem("ph_orders");
+      if (cachedOrders) {
+        try {
+          const parsed = JSON.parse(cachedOrders) as Order[];
+          setOrders(
+            parsed.map((o) => ({
+              ...o,
+              createdAt: new Date(o.createdAt),
+            })),
+          );
+        } catch {
+          /* ignore corrupt cache */
+        }
+      }
     }
 
-    const { data: ordersData, error: ordersError } = await supabase
-      .from("orders")
-      .select("*")
-      .neq("status", "deleted")
-      .order("created_at", { ascending: false });
+    const PAGE_SIZE = 1000;
 
-    if (ordersError) {
-      console.error("Error fetching orders:", ordersError);
-      return;
+    // Fetch all non-deleted orders in pages
+    const ordersData: Array<{
+      id: string;
+      order_number: string;
+      customer_name: string;
+      total: number;
+      status: string;
+      created_at: string;
+    }> = [];
+    for (let from = 0; ; from += PAGE_SIZE) {
+      const { data, error } = await supabase
+        .from("orders")
+        .select("*")
+        .neq("status", "deleted")
+        .order("created_at", { ascending: false })
+        .range(from, from + PAGE_SIZE - 1);
+
+      if (error) {
+        console.error("Error fetching orders:", error);
+        ordersHydrated.current = true;
+        return;
+      }
+      if (!data || data.length === 0) break;
+      ordersData.push(...data);
+      if (data.length < PAGE_SIZE) break;
     }
 
-    const { data: itemsData, error: itemsError } = await supabase
-      .from("order_items")
-      .select("*");
+    // Fetch all order_items in pages (newest first)
+    const itemsData: Array<{
+      id: string;
+      order_id: string;
+      product_id: string;
+      product_name: string;
+      product_price: number;
+      quantity: number;
+      is_out_of_stock: boolean;
+    }> = [];
+    for (let from = 0; ; from += PAGE_SIZE) {
+      const { data, error } = await supabase
+        .from("order_items")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .range(from, from + PAGE_SIZE - 1);
 
-    if (itemsError) {
-      console.error("Error fetching order items:", itemsError);
-      return;
+      if (error) {
+        console.error("Error fetching order items:", error);
+        ordersHydrated.current = true;
+        return;
+      }
+      if (!data || data.length === 0) break;
+      itemsData.push(...data);
+      if (data.length < PAGE_SIZE) break;
     }
+    if (seq !== ordersFetchSeq.current) return; // stale response – drop it
 
     const ordersWithItems: Order[] = ordersData.map((order) => ({
       id: order.id,
@@ -221,8 +302,8 @@ export function BillingProvider({ children }: { children: ReactNode }) {
     }));
 
     setOrders(ordersWithItems);
-    localStorage.setItem("ph_orders", JSON.stringify(ordersWithItems));
-  };
+    ordersHydrated.current = true;
+  }, []);
 
   // Initial fetch
   useEffect(() => {
@@ -232,7 +313,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       setLoading(false);
     };
     initData();
-  }, []);
+  }, [fetchProducts, fetchOrders]);
 
   // Real-time subscriptions
   useEffect(() => {
@@ -269,7 +350,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       supabase.removeChannel(ordersChannel);
       supabase.removeChannel(productsChannel);
     };
-  }, []);
+  }, [fetchOrders, fetchProducts]);
 
   const addToCart = (product: Product, quantity = 1) => {
     setCart((prev) => {
@@ -314,33 +395,26 @@ export function BillingProvider({ children }: { children: ReactNode }) {
     setCart([]);
   };
 
-  const generateBillNumber = async (): Promise<string> => {
-    const today = new Date();
-    const yy = format(today, "yy");
-    const MM = format(today, "MM");
-    const dd = format(today, "dd");
+  const generateBillNumber = async (now: Date = new Date()): Promise<string> => {
+    const yy = format(now, "yy");
+    const MM = format(now, "MM");
+    const dd = format(now, "dd");
     const datePrefix = `PH-${yy}${MM}${dd}`;
 
-    // 1. Check local state (fastest & most accurate for offline)
+    // 1. Check local state (captures offline/pending orders for today)
     const localDailyOrders = orders
       .filter((o) => o.orderNumber.startsWith(datePrefix))
       .map((o) => o.orderNumber);
 
     let maxCounter = 0;
     localDailyOrders.forEach((num) => {
-      // Format: PH-YYMMDDNNN
-      // We need to extract the last 3 digits.
-      // The prefix length is 3 (PH-) + 6 (YYMMDD) = 9 chars.
-      // So the number starts at index 9 (if 0-indexed)?
-      // PH-260119001 -> 'PH-' is 3, '260119' is 6. Total 9.
-      // The rest is the counter.
-      const suffix = num.replace(datePrefix, "");
-      const c = parseInt(suffix);
+      const suffix = num.slice(datePrefix.length);
+      const c = parseInt(suffix, 10);
       if (!isNaN(c) && c > maxCounter) maxCounter = c;
     });
 
-    // 2. Fallback to DB if empty (only if online and no local state found)
-    if (maxCounter === 0 && isOnline) {
+    // 2. Always check DB when online (includes deleted orders & other devices)
+    if (isOnline) {
       const { data } = await supabase
         .from("orders")
         .select("order_number")
@@ -349,11 +423,10 @@ export function BillingProvider({ children }: { children: ReactNode }) {
         .limit(1);
 
       if (data && data.length > 0) {
-        // e.g. PH-260119005
         const lastNum = data[0].order_number;
-        const suffix = lastNum.replace(datePrefix, "");
-        const c = parseInt(suffix);
-        if (!isNaN(c)) {
+        const suffix = lastNum.slice(datePrefix.length);
+        const c = parseInt(suffix, 10);
+        if (!isNaN(c) && c > maxCounter) {
           maxCounter = c;
         }
       }
@@ -369,8 +442,9 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       return null;
     }
 
+    const now = new Date();
     const total = getCartTotal();
-    const orderNumber = await generateBillNumber();
+    let orderNumber = await generateBillNumber(now);
 
     // OPTIMISTIC UPDATE
     const newId = crypto.randomUUID();
@@ -380,7 +454,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       customer_name: customerName.trim(),
       total,
       status: "pending",
-      created_at: new Date().toISOString(),
+      created_at: now.toISOString(),
     };
 
     const newOrder: Order = {
@@ -389,14 +463,13 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       customerName: customerName.trim(),
       items: [...cart],
       total,
-      createdAt: new Date(),
+      createdAt: now,
       status: "pending",
     };
 
-    // Update Local immediately
-    const updatedOrders = [newOrder, ...orders];
-    setOrders(updatedOrders);
-    localStorage.setItem("ph_orders", JSON.stringify(updatedOrders));
+    // Update Local immediately (functional update avoids stale `orders` closures)
+    ordersHydrated.current = true;
+    setOrders((prev) => [newOrder, ...prev]);
     clearCart();
 
     const dbItems = cart.map((item) => ({
@@ -407,7 +480,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       quantity: item.quantity,
     }));
 
-    // If Offline or Sync fails, queue it
+    // If Offline, queue it
     if (!isOnline) {
       addPendingOperation("create_order", {
         order: newOrderData,
@@ -417,9 +490,22 @@ export function BillingProvider({ children }: { children: ReactNode }) {
     }
 
     try {
-      const { error: orderError } = await supabase
+      let { error: orderError } = await supabase
         .from("orders")
         .insert(newOrderData);
+
+      // If another device just claimed this order_number, regenerate and retry once
+      if (orderError && orderError.code === "23505") {
+        orderNumber = await generateBillNumber(now);
+        newOrderData.order_number = orderNumber;
+        newOrder.orderNumber = orderNumber;
+        setOrders((prev) =>
+          prev.map((o) => (o.id === newId ? { ...o, orderNumber } : o)),
+        );
+        const retry = await supabase.from("orders").insert(newOrderData);
+        orderError = retry.error;
+      }
+
       if (orderError) throw orderError;
       const { error: itemsError } = await supabase
         .from("order_items")
@@ -436,7 +522,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
     return newOrder;
   };
 
-  const addProduct = async (product: Omit<Product, "id">) => {
+  const addProduct = async (product: Omit<Product, "id">): Promise<boolean> => {
     const { error } = await supabase.from("products").insert({
       name: product.name,
       price: product.price,
@@ -446,10 +532,16 @@ export function BillingProvider({ children }: { children: ReactNode }) {
 
     if (error) {
       console.error("Error adding product:", error);
+      return false;
     }
+    fetchProducts();
+    return true;
   };
 
-  const updateProduct = async (id: string, product: Omit<Product, "id">) => {
+  const updateProduct = async (
+    id: string,
+    product: Omit<Product, "id">,
+  ): Promise<boolean> => {
     const { error } = await supabase
       .from("products")
       .update({
@@ -462,15 +554,24 @@ export function BillingProvider({ children }: { children: ReactNode }) {
 
     if (error) {
       console.error("Error updating product:", error);
+      return false;
     }
+    // Reflect the change immediately even if the realtime event is delayed
+    setProducts((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, ...product, id } : p)),
+    );
+    return true;
   };
 
-  const deleteProduct = async (id: string) => {
+  const deleteProduct = async (id: string): Promise<boolean> => {
     const { error } = await supabase.from("products").delete().eq("id", id);
 
     if (error) {
       console.error("Error deleting product:", error);
+      return false;
     }
+    setProducts((prev) => prev.filter((p) => p.id !== id));
+    return true;
   };
 
   // 5. Refactor `updateOrder` to use optimistic updates and fallback to offline queue on failure.
@@ -479,12 +580,10 @@ export function BillingProvider({ children }: { children: ReactNode }) {
     items: CartItem[],
     total: number,
   ): Promise<boolean> => {
-    // OPTIMISTIC UPDATE
-    const updatedOrders = orders.map((o) =>
-      o.id === orderId ? { ...o, items, total } : o,
+    // OPTIMISTIC UPDATE (functional update avoids stale `orders` closures)
+    setOrders((prev) =>
+      prev.map((o) => (o.id === orderId ? { ...o, items, total } : o)),
     );
-    setOrders(updatedOrders);
-    localStorage.setItem("ph_orders", JSON.stringify(updatedOrders));
 
     const dbItems = items.map((item) => ({
       order_id: orderId,
@@ -521,12 +620,11 @@ export function BillingProvider({ children }: { children: ReactNode }) {
     orderId: string,
     status: Order["status"],
   ) => {
-    // Optimistic Update
-    const updatedOrders = orders.map((o) =>
-      o.id === orderId ? { ...o, status } : o,
+    // Optimistic Update (functional update avoids stale `orders` closures, so
+    // two quick status changes can no longer undo each other)
+    setOrders((prev) =>
+      prev.map((o) => (o.id === orderId ? { ...o, status } : o)),
     );
-    setOrders(updatedOrders);
-    localStorage.setItem("ph_orders", JSON.stringify(updatedOrders));
 
     if (!isOnline) {
       addPendingOperation("update_status", { orderId, status });
@@ -559,6 +657,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       console.error("Error resetting bills:", error);
     }
     setCart([]);
+    await fetchOrders();
   };
 
   const getCartTotal = () => {

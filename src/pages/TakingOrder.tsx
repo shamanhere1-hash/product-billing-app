@@ -29,6 +29,9 @@ const TakingOrder = () => {
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [customerName, setCustomerName] = useState("");
   const [isCartExpanded, setIsCartExpanded] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  // Synchronous guard so a fast double-tap cannot create two orders
+  const submittingRef = useRef(false);
 
   const categories = [...new Set(products.map((p) => p.category))];
 
@@ -47,25 +50,49 @@ const TakingOrder = () => {
     return matchesSearch && matchesCategory;
   });
 
-  const handleCreateOrder = async () => {
+  const handleCreateOrder = async (): Promise<boolean> => {
+    if (submittingRef.current) return false;
+
     if (!customerName.trim()) {
       toast.error("Customer Name is required", {
         description: "Please enter customer name to proceed",
       });
-      return;
+      return false;
     }
 
-    const order = await createOrder(customerName);
-    if (order) {
-      toast.success("Order created successfully!", {
-        description: `Order ${order.orderNumber} for ${order.customerName} - ₹${order.total}`,
-      });
-      setCustomerName("");
-      navigate("/pack-check");
-    } else {
+    if (cart.length === 0) {
       toast.error("Cart is empty", {
         description: "Add some products to create an order",
       });
+      return false;
+    }
+
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      const order = await createOrder(customerName);
+      if (order) {
+        toast.success("Order created successfully!", {
+          description: `Order ${order.orderNumber} for ${order.customerName} - ₹${order.total}`,
+        });
+        setCustomerName("");
+        setIsCartExpanded(false);
+        navigate("/pack-check");
+        return true;
+      }
+      toast.error("Could not create order", {
+        description: "Please try again",
+      });
+      return false;
+    } catch (e) {
+      console.error("Create order failed:", e);
+      toast.error("Could not create order", {
+        description: "Please try again",
+      });
+      return false;
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
     }
   };
 
@@ -110,6 +137,7 @@ const TakingOrder = () => {
             </div>
 
             <button
+              type="button"
               onClick={() => setIsCartExpanded(true)}
               className="relative p-2.5 rounded-xl bg-primary text-primary-foreground shadow-lg hover:bg-primary/90 transition-transform active:scale-95 flex items-center gap-2"
             >
@@ -204,6 +232,14 @@ const TakingOrder = () => {
                 key={product.id}
                 product={product}
                 onAdd={addToCart}
+                onDecrease={(p) => {
+                  const currentQty = cartItem ? cartItem.quantity : 0;
+                  if (currentQty <= 1) {
+                    removeFromCart(p.id);
+                  } else {
+                    updateQuantity(p.id, currentQty - 1);
+                  }
+                }}
                 quantity={cartItem ? cartItem.quantity : 0}
               />
             );
@@ -222,6 +258,7 @@ const TakingOrder = () => {
         onCreateOrder={handleCreateOrder}
         customerName={customerName}
         onCustomerNameChange={setCustomerName}
+        isSubmitting={isSubmitting}
       />
     </div>
   );

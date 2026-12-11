@@ -2,7 +2,7 @@ import { useState, useRef } from "react";
 import { useBilling, Order, CartItem, Product } from "@/context/BillingContext";
 import { BackButton } from "@/components/BackButton";
 import { OrderCard } from "@/components/OrderCard";
-import { Package, CheckCircle2, Trash2, Edit2, Save, Search, X } from "lucide-react";
+import { Package, CheckCircle2, Edit2, Save, Search, X, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -20,7 +20,7 @@ import { CartItemComponent } from "@/components/CartItem";
 import { ProductSelector } from "@/components/ProductSelector";
 
 const PackCheck = () => {
-  const { orders, updateOrderStatus, softDeleteOrder, updateOrder, products } =
+  const { orders, updateOrderStatus, updateOrder, products } =
     useBilling();
 
   // Edit State
@@ -28,6 +28,10 @@ const PackCheck = () => {
   const [editingItems, setEditingItems] = useState<CartItem[]>([]);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [activePopoverId, setActivePopoverId] = useState<string | null>(null);
+  const [packingOrderId, setPackingOrderId] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false);
+  const packingRef = useRef<Set<string>>(new Set());
 
   const [searchTerm, setSearchTerm] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -46,16 +50,19 @@ const PackCheck = () => {
   const packedOrders = filterOrders(orders.filter((o) => o.status === "packed"));
 
   const handleMarkPacked = async (orderId: string) => {
-    await updateOrderStatus(orderId, "packed");
-    toast.success("Order marked as packed!", {
-      description: "Ready for billing",
-    });
-  };
-
-  const handleDelete = async (orderId: string) => {
-    if (confirm("Are you sure you want to delete this order?")) {
-      await softDeleteOrder(orderId);
-      toast.info("Order deleted");
+    if (packingRef.current.has(orderId)) return;
+    packingRef.current.add(orderId);
+    setPackingOrderId(orderId);
+    try {
+      await updateOrderStatus(orderId, "packed");
+      toast.success("Order marked as packed!", {
+        description: "Ready for billing",
+      });
+    } catch {
+      toast.error("Failed to mark order as packed");
+    } finally {
+      packingRef.current.delete(orderId);
+      setPackingOrderId((curr) => (curr === orderId ? null : curr));
     }
   };
 
@@ -146,29 +153,34 @@ const PackCheck = () => {
   };
 
   const handleSaveChanges = async () => {
-    if (!editingOrder) return;
+    if (!editingOrder || savingRef.current) return;
 
-    // Check if empty
     if (editingItems.length === 0) {
-      if (confirm("Order is empty. Delete it?")) {
-        await softDeleteOrder(editingOrder.id);
-        setIsDialogOpen(false);
-        setEditingOrder(null);
-        return;
-      } else {
-        return;
-      }
+      toast.error("Order cannot be empty", {
+        description: "Keep at least one item in the order",
+      });
+      return;
     }
 
-    const newTotal = calculateTotal();
-    const success = await updateOrder(editingOrder.id, editingItems, newTotal);
+    savingRef.current = true;
+    setIsSaving(true);
+    try {
+      const newTotal = calculateTotal();
+      const success = await updateOrder(editingOrder.id, editingItems, newTotal);
 
-    if (success) {
-      toast.success("Order updated successfully");
-      setIsDialogOpen(false);
-      setEditingOrder(null);
-    } else {
+      if (success) {
+        toast.success("Order updated successfully");
+        setIsDialogOpen(false);
+        setEditingOrder(null);
+        setActivePopoverId(null);
+      } else {
+        toast.error("Failed to update order");
+      }
+    } catch {
       toast.error("Failed to update order");
+    } finally {
+      savingRef.current = false;
+      setIsSaving(false);
     }
   };
 
@@ -229,27 +241,28 @@ const PackCheck = () => {
                   <OrderCard order={order} showItems />
                   <div className="grid grid-cols-2 gap-2">
                     <button
+                      type="button"
                       onClick={() => handleEditClick(order)}
-                      className="py-3 rounded-xl bg-secondary text-secondary-foreground font-medium hover:bg-secondary/80 transition-colors flex items-center justify-center gap-2"
+                      disabled={packingOrderId === order.id}
+                      className="py-3 min-h-[44px] rounded-xl bg-secondary text-secondary-foreground font-medium hover:bg-secondary/80 transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
                     >
                       <Edit2 className="w-4 h-4" />
                       Edit
                     </button>
                     <button
+                      type="button"
                       onClick={() => handleMarkPacked(order.id)}
-                      className="py-3 rounded-xl bg-accent text-accent-foreground font-medium hover:opacity-90 transition-opacity flex items-center justify-center gap-2"
+                      disabled={packingOrderId === order.id}
+                      className="py-3 min-h-[44px] rounded-xl bg-accent text-accent-foreground font-medium hover:opacity-90 transition-opacity flex items-center justify-center gap-2 disabled:opacity-60"
                     >
-                      <CheckCircle2 className="w-5 h-5" />
+                      {packingOrderId === order.id ? (
+                        <Loader2 className="w-5 h-5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="w-5 h-5" />
+                      )}
                       Pack
                     </button>
                   </div>
-                  <button
-                    onClick={() => handleDelete(order.id)}
-                    className="w-full py-3 rounded-xl bg-destructive/10 text-destructive font-medium hover:bg-destructive/20 transition-colors flex items-center justify-center gap-2"
-                  >
-                    <Trash2 className="w-5 h-5" />
-                    Delete Order
-                  </button>
                 </div>
               ))}
             </div>
@@ -284,8 +297,14 @@ const PackCheck = () => {
       </div>
 
       {/* Edit Dialog */}
-      <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-        <DialogContent className="max-w-lg max-h-[80vh] flex flex-col">
+      <Dialog
+        open={isDialogOpen}
+        onOpenChange={(open) => {
+          setIsDialogOpen(open);
+          if (!open) setActivePopoverId(null);
+        }}
+      >
+        <DialogContent className="max-w-lg max-h-[85dvh] flex flex-col" aria-describedby={undefined}>
           <DialogHeader>
             <DialogTitle>Edit Order</DialogTitle>
           </DialogHeader>
@@ -295,6 +314,7 @@ const PackCheck = () => {
               <ProductSelector
                 products={products}
                 onSelect={handleAddProduct}
+                searchOnly
               />
             </div>
             {editingItems.map((item) => (
@@ -352,16 +372,20 @@ const PackCheck = () => {
             </div>
             <div className="flex gap-2">
               <button
+                type="button"
                 onClick={() => setIsDialogOpen(false)}
-                className="px-4 py-2 rounded-lg bg-secondary text-secondary-foreground hover:bg-secondary/80"
+                disabled={isSaving}
+                className="px-4 py-2.5 min-h-[44px] rounded-lg bg-secondary text-secondary-foreground hover:bg-secondary/80 disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={handleSaveChanges}
-                className="px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 flex items-center gap-2"
+                disabled={isSaving}
+                className="px-4 py-2.5 min-h-[44px] rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 flex items-center gap-2 disabled:opacity-60"
               >
-                <Save className="w-4 h-4" />
+                {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                 Save
               </button>
             </div>

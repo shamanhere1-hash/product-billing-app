@@ -31,7 +31,11 @@ export function OrderCard({
   onSelect,
   showItems = false,
 }: OrderCardProps) {
-  const config = statusConfig[order.status];
+  // Fall back to the pending style for unknown statuses instead of crashing
+  // the whole page (statusConfig has no entry for e.g. "deleted").
+  const config =
+    statusConfig[order.status as keyof typeof statusConfig] ??
+    statusConfig.pending;
   const StatusIcon = config.icon;
 
   return (
@@ -41,9 +45,17 @@ export function OrderCard({
           : ""
         }`}
       onClick={() => onSelect?.(order)}
+      role={onSelect ? "button" : undefined}
+      tabIndex={onSelect ? 0 : undefined}
+      onKeyDown={(e) => {
+        if (onSelect && (e.key === "Enter" || e.key === " ")) {
+          e.preventDefault();
+          onSelect(order);
+        }
+      }}
     >
-      <div className="flex items-start justify-between mb-3">
-        <div>
+      <div className="flex items-start justify-between gap-2 mb-3">
+        <div className="min-w-0">
           <div className="flex items-center gap-2">
             <Receipt className="w-4 h-4 text-muted-foreground" />
             <span className="font-semibold text-foreground">
@@ -60,7 +72,7 @@ export function OrderCard({
           </p>
         </div>
         <div
-          className={`px-2.5 py-1 rounded-full text-xs font-medium flex items-center gap-1 ${config.className}`}
+          className={`shrink-0 px-2.5 py-1 rounded-full text-xs font-medium flex items-center gap-1 ${config.className}`}
         >
           <StatusIcon className="w-3 h-3" />
           {config.label}
@@ -70,9 +82,9 @@ export function OrderCard({
       {showItems && (
         <div className="space-y-2 mb-3 py-3 border-y border-border">
           {order.items.map((item) => (
-            <div key={item.product.id} className="flex justify-between text-sm">
+            <div key={item.product.id} className="flex justify-between gap-2 text-sm">
               <span
-                className={`text-muted-foreground ${item.isOutOfStock ? "line-through decoration-destructive" : ""}`}
+                className={`text-muted-foreground min-w-0 break-words ${item.isOutOfStock ? "line-through decoration-destructive" : ""}`}
               >
                 {item.product.name} {item.isOutOfStock ? "" : `× ${item.quantity}`}
               </span>
@@ -82,7 +94,7 @@ export function OrderCard({
                     Stock Out
                   </span>
                 ) : (
-                  `₹${item.product.price * item.quantity}`
+                  `₹${(item.overriddenPrice ?? item.product.price) * item.quantity}`
                 )}
               </span>
             </div>

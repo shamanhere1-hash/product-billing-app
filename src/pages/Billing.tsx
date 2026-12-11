@@ -14,12 +14,15 @@ import {
   X,
   Pencil,
   Tag,
+  Loader2,
+  MessageCircle,
 } from "lucide-react";
 import { format, isToday } from "date-fns";
 import { toast } from "sonner";
 import { CartItemComponent } from "@/components/CartItem";
 import { ProductSelector } from "@/components/ProductSelector";
 import { Product } from "@/context/BillingContext";
+import { generateBillPdf } from "@/lib/billPdf";
 
 const Billing = () => {
   const { orders, updateOrderStatus, updateOrder, products } = useBilling();
@@ -29,6 +32,11 @@ const Billing = () => {
   const [editingItems, setEditingItems] = useState<CartItem[]>([]);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [editMode, setEditMode] = useState<'none' | 'items' | 'prices'>('none');
+  const [isSaving, setIsSaving] = useState(false);
+  const [isFinalizing, setIsFinalizing] = useState(false);
+  const [isSharingPdf, setIsSharingPdf] = useState(false);
+  const savingRef = useRef(false);
+  const finalizingRef = useRef(false);
 
   // Track previously selected order ID so we only reinitialise items when a
   // DIFFERENT order is selected, not when the same order re-fetches from context.
@@ -45,6 +53,22 @@ const Billing = () => {
       setLoadedOrderId(null);
     }
   }, [selectedOrder, loadedOrderId]);
+
+  // Keep selectedOrder synced with the latest saved order from context (e.g.
+  // after realtime updates) so orderNumber and createdAt are never stale.
+  useEffect(() => {
+    if (!selectedOrder || hasUnsavedChanges) return;
+    const latest = orders.find((o) => o.id === selectedOrder.id);
+    if (
+      latest &&
+      (latest.orderNumber !== selectedOrder.orderNumber ||
+        new Date(latest.createdAt).getTime() !==
+          new Date(selectedOrder.createdAt).getTime() ||
+        latest.status !== selectedOrder.status)
+    ) {
+      setSelectedOrder(latest);
+    }
+  }, [orders, selectedOrder, hasUnsavedChanges]);
 
   const [searchTerm, setSearchTerm] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -152,27 +176,34 @@ const Billing = () => {
   };
 
   const handleSaveChanges = async () => {
-    if (!selectedOrder) return;
+    if (!selectedOrder || savingRef.current) return;
 
-    const newTotal = calculateTotal();
-    const success = await updateOrder(selectedOrder.id, editingItems, newTotal);
+    savingRef.current = true;
+    setIsSaving(true);
+    try {
+      const newTotal = calculateTotal();
+      const success = await updateOrder(selectedOrder.id, editingItems, newTotal);
 
-    if (success) {
-      toast.success("Order updated successfully");
-      setHasUnsavedChanges(false);
-      setEditMode('none'); // Exit edit mode on save
-      // Update selectedOrder locally to reflect saved state immediately if needed,
-      // but Context should trigger re-render of `orders` list.
-      // We'll trust the order selector to refresh or we can force it.
-      setSelectedOrder((prev) =>
-        prev ? { ...prev, items: editingItems, total: newTotal } : null,
-      );
-    } else {
+      if (success) {
+        toast.success("Order updated successfully");
+        setHasUnsavedChanges(false);
+        setEditMode('none'); // Exit edit mode on save
+        setSelectedOrder((prev) =>
+          prev ? { ...prev, items: editingItems, total: newTotal } : null,
+        );
+      } else {
+        toast.error("Failed to save changes");
+      }
+    } catch {
       toast.error("Failed to save changes");
+    } finally {
+      savingRef.current = false;
+      setIsSaving(false);
     }
   };
 
   const handlePrint = () => {
+    if (!selectedOrder) return;
     if (hasUnsavedChanges) {
       toast.error("Please save changes before printing");
       return;
@@ -187,14 +218,85 @@ const Billing = () => {
   };
 
   const handleFinalize = async () => {
+    if (!selectedOrder || finalizingRef.current) return;
     if (hasUnsavedChanges) {
       toast.error("Please save changes before finalizing");
       return;
     }
-    if (selectedOrder) {
+    finalizingRef.current = true;
+    setIsFinalizing(true);
+    try {
       await updateOrderStatus(selectedOrder.id, "billed");
       toast.success("Bill Finalized!");
-      setSelectedOrder(null); // Return to list implicitly or keep open? User said "moves bill to completed section", so deselecting makes sense to show it moving.
+      setSelectedOrder(null);
+    } catch {
+      toast.error("Failed to finalize bill");
+    } finally {
+      finalizingRef.current = false;
+      setIsFinalizing(false);
+    }
+  };
+
+  const handleShareWhatsApp = async () => {
+    if (!selectedOrder || isSharingPdf) return;
+    if (hasUnsavedChanges) {
+      toast.error("Please save changes before sharing");
+      return;
+    }
+
+    setIsSharingPdf(true);
+    try {
+      const { blob, file, filename } = generateBillPdf(selectedOrder);
+
+      // Primary: invoke native share sheet with the actual PDF File so the user
+      // can pick WhatsApp and any contact/group with the PDF attached.
+      const canShareFiles =
+        typeof navigator !== "undefined" &&
+        typeof navigator.share === "function" &&
+        typeof navigator.canShare === "function" &&
+        navigator.canShare({ files: [file] });
+
+      if (canShareFiles) {
+        try {
+          await navigator.share({
+            files: [file],
+            title: `${selectedOrder.customerName || "Customer"} - ${selectedOrder.orderNumber}`,
+          });
+          return;
+        } catch (err: unknown) {
+          if (err instanceof Error && err.name === "AbortError") {
+            return;
+          }
+          // Non-abort error: fall through to download + WhatsApp Web fallback
+        }
+      }
+
+      // Fallback for desktop / browsers without Web Share file support:
+      // 1) Download the customer-named PDF, 2) Open WhatsApp Web directly.
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+      window.open(
+        isMobile ? "https://wa.me/" : "https://web.whatsapp.com/",
+        "_blank",
+        "noopener,noreferrer",
+      );
+
+      toast.info(
+        `PDF downloaded (${filename}). Select a recipient in WhatsApp and attach the downloaded PDF to send.`,
+        { duration: 6000 },
+      );
+    } catch {
+      toast.error("Failed to generate PDF for WhatsApp");
+    } finally {
+      setIsSharingPdf(false);
     }
   };
 
@@ -400,38 +502,57 @@ const Billing = () => {
         <div className="flex flex-col gap-3 max-w-md mx-auto mt-6 no-print">
           {!isCompleted && hasUnsavedChanges && (
             <button
+              type="button"
               onClick={handleSaveChanges}
-              className="w-full py-3 rounded-xl bg-primary text-primary-foreground font-medium hover:bg-primary/90 transition-opacity flex items-center justify-center gap-2 animate-pulse"
+              disabled={isSaving}
+              className="w-full py-3 min-h-[44px] rounded-xl bg-primary text-primary-foreground font-medium hover:bg-primary/90 transition-opacity flex items-center justify-center gap-2 disabled:opacity-60"
             >
-              <Save className="w-5 h-5" />
-              Save Changes
+              {isSaving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />}
+              {isSaving ? "Saving..." : "Save Changes"}
             </button>
           )}
 
-          <div className="flex gap-3">
+          <div className="flex flex-wrap gap-3">
             <button
+              type="button"
               onClick={handlePrint}
-              className="flex-1 py-3 rounded-xl bg-secondary text-secondary-foreground font-medium hover:bg-secondary/80 transition-colors flex items-center justify-center gap-2"
+              className="flex-1 min-w-[110px] py-3 min-h-[44px] rounded-xl bg-secondary text-secondary-foreground font-medium hover:bg-secondary/80 transition-colors flex items-center justify-center gap-2"
             >
               <Printer className="w-5 h-5" />
               Print
             </button>
             <button
-              onClick={handleFinalize}
-              disabled={hasUnsavedChanges}
-              className={`flex-1 py-3 rounded-xl font-medium transition-opacity flex items-center justify-center gap-2 ${hasUnsavedChanges
-                ? "bg-muted text-muted-foreground cursor-not-allowed"
-                : "bg-accent text-accent-foreground hover:opacity-90"
-                }`}
+              type="button"
+              onClick={handleShareWhatsApp}
+              disabled={hasUnsavedChanges || isSaving || isSharingPdf}
+              className="flex-1 min-w-[120px] py-3 min-h-[44px] rounded-xl bg-[#25D366] text-white font-medium hover:opacity-90 transition-opacity flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <CheckCircle2 className="w-5 h-5" />
-              Finalize Order
+              {isSharingPdf ? (
+                <Loader2 className="w-5 h-5 animate-spin" />
+              ) : (
+                <MessageCircle className="w-5 h-5" />
+              )}
+              WhatsApp
             </button>
+            {!isCompleted && (
+              <button
+                type="button"
+                onClick={handleFinalize}
+                disabled={hasUnsavedChanges || isFinalizing || isSaving}
+                className={`flex-1 min-w-[130px] py-3 min-h-[44px] rounded-xl font-medium transition-opacity flex items-center justify-center gap-2 ${hasUnsavedChanges || isFinalizing || isSaving
+                  ? "bg-muted text-muted-foreground cursor-not-allowed"
+                  : "bg-accent text-accent-foreground hover:opacity-90"
+                  }`}
+              >
+                {isFinalizing ? <Loader2 className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
+                {isFinalizing ? "Finalizing..." : "Finalize Order"}
+              </button>
+            )}
           </div>
           {hasUnsavedChanges && (
             <p className="text-center text-xs text-destructive flex items-center justify-center gap-1">
               <AlertCircle className="w-3 h-3" />
-              Save changes before finalizing
+              Save changes before printing, sharing, or finalizing
             </p>
           )}
         </div>

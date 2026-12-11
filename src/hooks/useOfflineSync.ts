@@ -9,7 +9,7 @@ interface PendingOperation {
     | "add_product"
     | "update_product"
     | "delete_product";
-  data: any;
+  data: any; // eslint-disable-line @typescript-eslint/no-explicit-any
   timestamp: number;
 }
 
@@ -20,20 +20,18 @@ export function useOfflineSync() {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [pendingOperations, setPendingOperations] = useState<
     PendingOperation[]
-  >([]);
-  const [isSyncing, setIsSyncing] = useState(false);
-
-  // Load pending operations from localStorage
-  useEffect(() => {
+  >(() => {
+    // Lazy initialiser: read the queue synchronously so the save effect below
+    // never overwrites stored operations with an empty array on mount.
     try {
       const stored = localStorage.getItem(PENDING_OPS_KEY);
-      if (stored) {
-        setPendingOperations(JSON.parse(stored));
-      }
+      return stored ? JSON.parse(stored) : [];
     } catch (error) {
       console.error("Error loading pending operations:", error);
+      return [];
     }
-  }, []);
+  });
+  const [isSyncing, setIsSyncing] = useState(false);
 
   // Save pending operations to localStorage
   useEffect(() => {
@@ -55,7 +53,7 @@ export function useOfflineSync() {
   }, []);
 
   const addPendingOperation = useCallback(
-    (type: PendingOperation["type"], data: any) => {
+    (type: PendingOperation["type"], data: unknown) => {
       const operation: PendingOperation = {
         id: crypto.randomUUID(),
         type,
@@ -77,7 +75,7 @@ export function useOfflineSync() {
   }, []);
 
   // Cache data for offline use
-  const cacheOfflineData = useCallback((key: string, data: any) => {
+  const cacheOfflineData = useCallback((key: string, data: unknown) => {
     try {
       const offlineData = JSON.parse(
         localStorage.getItem(OFFLINE_DATA_KEY) || "{}",

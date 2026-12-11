@@ -1,24 +1,36 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useBilling } from "@/context/BillingContext";
 import { BackButton } from "@/components/BackButton";
-import { AlertTriangle, RotateCcw, X } from "lucide-react";
+import { AlertTriangle, RotateCcw, X, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 const Reset = () => {
   const navigate = useNavigate();
   const { orders, resetAllBills } = useBilling();
   const [showConfirm, setShowConfirm] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
+  const resettingRef = useRef(false);
 
   const totalOrders = orders.length;
   const totalAmount = orders.reduce((sum, order) => sum + order.total, 0);
 
   const handleReset = async () => {
-    await resetAllBills();
-    toast.success("All data has been reset!", {
-      description: "Cart and orders cleared successfully",
-    });
-    navigate("/");
+    if (resettingRef.current) return;
+    resettingRef.current = true;
+    setIsResetting(true);
+    try {
+      await resetAllBills();
+      toast.success("All data has been reset!", {
+        description: "Cart and orders cleared successfully",
+      });
+      navigate("/");
+    } catch {
+      toast.error("Failed to reset bills");
+    } finally {
+      resettingRef.current = false;
+      setIsResetting(false);
+    }
   };
 
   return (
@@ -73,18 +85,22 @@ const Reset = () => {
               </p>
               <div className="flex gap-3">
                 <button
+                  type="button"
                   onClick={() => setShowConfirm(false)}
-                  className="flex-1 py-3 rounded-xl bg-secondary text-secondary-foreground font-medium hover:bg-secondary/80 transition-colors flex items-center justify-center gap-2"
+                  disabled={isResetting}
+                  className="flex-1 py-3 min-h-[44px] rounded-xl bg-secondary text-secondary-foreground font-medium hover:bg-secondary/80 transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
                 >
                   <X className="w-5 h-5" />
                   Cancel
                 </button>
                 <button
+                  type="button"
                   onClick={handleReset}
-                  className="flex-1 py-3 rounded-xl bg-destructive text-destructive-foreground font-medium hover:opacity-90 transition-opacity flex items-center justify-center gap-2"
+                  disabled={isResetting}
+                  className="flex-1 py-3 min-h-[44px] rounded-xl bg-destructive text-destructive-foreground font-medium hover:opacity-90 transition-opacity flex items-center justify-center gap-2 disabled:opacity-60"
                 >
-                  <RotateCcw className="w-5 h-5" />
-                  Confirm
+                  {isResetting ? <Loader2 className="w-5 h-5 animate-spin" /> : <RotateCcw className="w-5 h-5" />}
+                  {isResetting ? "Resetting..." : "Confirm"}
                 </button>
               </div>
             </div>

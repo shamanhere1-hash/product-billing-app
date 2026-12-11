@@ -1,5 +1,5 @@
 import { useState, useRef } from "react";
-import { Plus, Pencil, Trash2, Search, X, Check } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, X, Check, Loader2 } from "lucide-react";
 import { useBilling, Product } from "@/context/BillingContext";
 import { BackButton } from "@/components/BackButton";
 import { toast } from "sonner";
@@ -22,6 +22,9 @@ const ProductManagement = () => {
     price: "",
     category: "",
   });
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const submittingRef = useRef(false);
 
   const categories = [...new Set(products.map((p) => p.category))];
 
@@ -52,6 +55,7 @@ const ProductManagement = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
 
     if (!formData.name.trim() || !formData.price || !formData.category.trim()) {
       toast.error("Please fill all fields");
@@ -64,31 +68,56 @@ const ProductManagement = () => {
       return;
     }
 
-    if (editingProduct) {
-      await updateProduct(editingProduct.id, {
-        name: formData.name.trim(),
-        price,
-        costPrice: editingProduct.costPrice ?? 0,
-        category: formData.category.trim(),
-      });
-      toast.success("Product updated successfully");
-    } else {
-      await addProduct({
-        name: formData.name.trim(),
-        price,
-        costPrice: 0,
-        category: formData.category.trim(),
-      });
-      toast.success("Product added successfully");
-    }
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      if (editingProduct) {
+        const ok = await updateProduct(editingProduct.id, {
+          name: formData.name.trim(),
+          price,
+          costPrice: editingProduct.costPrice ?? 0,
+          category: formData.category.trim(),
+        });
+        if (!ok) {
+          toast.error("Failed to update product");
+          return;
+        }
+        toast.success("Product updated successfully");
+      } else {
+        const ok = await addProduct({
+          name: formData.name.trim(),
+          price,
+          costPrice: 0,
+          category: formData.category.trim(),
+        });
+        if (!ok) {
+          toast.error("Failed to add product");
+          return;
+        }
+        toast.success("Product added successfully");
+      }
 
-    setIsDialogOpen(false);
+      setIsDialogOpen(false);
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
   };
 
   const handleDelete = async (product: Product) => {
+    if (deletingId) return;
     if (confirm(`Delete "${product.name}"?`)) {
-      await deleteProduct(product.id);
-      toast.success("Product deleted");
+      setDeletingId(product.id);
+      try {
+        const ok = await deleteProduct(product.id);
+        if (ok) {
+          toast.success("Product deleted");
+        } else {
+          toast.error("Failed to delete product");
+        }
+      } finally {
+        setDeletingId(null);
+      }
     }
   };
 
@@ -199,16 +228,26 @@ const ProductManagement = () => {
                   <td className="px-4 py-3 text-right">
                     <div className="flex items-center justify-end gap-2">
                       <button
+                        type="button"
                         onClick={() => openEditDialog(product)}
-                        className="p-2 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 transition-colors"
+                        disabled={deletingId === product.id}
+                        className="p-2.5 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg bg-primary/10 text-primary hover:bg-primary/20 transition-colors disabled:opacity-50"
+                        aria-label={`Edit ${product.name}`}
                       >
                         <Pencil className="w-4 h-4" />
                       </button>
                       <button
+                        type="button"
                         onClick={() => handleDelete(product)}
-                        className="p-2 rounded-lg bg-destructive/10 text-destructive hover:bg-destructive/20 transition-colors"
+                        disabled={deletingId === product.id}
+                        className="p-2.5 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg bg-destructive/10 text-destructive hover:bg-destructive/20 transition-colors disabled:opacity-50"
+                        aria-label={`Delete ${product.name}`}
                       >
-                        <Trash2 className="w-4 h-4" />
+                        {deletingId === product.id ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-4 h-4" />
+                        )}
                       </button>
                     </div>
                   </td>
@@ -287,16 +326,18 @@ const ProductManagement = () => {
               <button
                 type="button"
                 onClick={() => setIsDialogOpen(false)}
-                className="flex-1 py-3 rounded-xl bg-secondary text-secondary-foreground font-medium hover:bg-secondary/80 transition-colors flex items-center justify-center gap-2"
+                disabled={isSubmitting}
+                className="flex-1 py-3 rounded-xl bg-secondary text-secondary-foreground font-medium hover:bg-secondary/80 transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
               >
                 <X className="w-4 h-4" />
                 Cancel
               </button>
               <button
                 type="submit"
-                className="flex-1 py-3 rounded-xl bg-primary text-primary-foreground font-medium hover:opacity-90 transition-opacity flex items-center justify-center gap-2"
+                disabled={isSubmitting}
+                className="flex-1 py-3 rounded-xl bg-primary text-primary-foreground font-medium hover:opacity-90 transition-opacity flex items-center justify-center gap-2 disabled:opacity-60"
               >
-                <Check className="w-4 h-4" />
+                {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
                 {editingProduct ? "Update" : "Add"}
               </button>
             </div>
